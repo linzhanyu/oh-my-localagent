@@ -181,7 +181,7 @@ if ($verifyResult -ne "ok") {
 $giteaRemote = & git remote get-url gitea 2>$null
 if ($giteaRemote) {
     Write-Log ">>> Pushing to gitea remote"
-    if (Execute-Git @("push", "gitea", $featureBranch) "Push to gitea") {
+    if (Execute-Git @("push", "--force-with-lease", "gitea", $featureBranch) "Push to gitea") {
         Write-Log ">>> Pushed to gitea successfully"
     }
     else {
