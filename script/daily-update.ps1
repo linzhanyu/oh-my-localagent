@@ -108,7 +108,15 @@ Write-Log "=========================================="
 
 Set-Location $repoRoot
 
-# Step 0: Clean up any untracked files that might block rebase
+# Step 0: Stage and commit any local changes to avoid blocking rebase
+$status = & git status --porcelain 2>$null
+if ($status) {
+    Write-Log ">>> Staging local changes before rebase"
+    & git add -A 2>&1 | Out-Null
+    & git commit -m "chore(daily): auto-commit local changes before rebase" --allow-empty 2>&1 | Out-Null
+}
+
+# Clean up any untracked files that might block rebase
 Write-Log ">>> Cleaning untracked files"
 & git clean -fd 2>&1 | Out-Null
 
@@ -181,11 +189,33 @@ if ($verifyResult -ne "ok") {
 $giteaRemote = & git remote get-url gitea 2>$null
 if ($giteaRemote) {
     Write-Log ">>> Pushing to gitea remote"
-    if (Execute-Git @("push", "--force-with-lease", "gitea", $featureBranch) "Push to gitea") {
+    
+    # Ensure SSH agent is available for git push
+    $sshSocket = $env:SSH_AUTH_SOCK
+    if (-not $sshSocket) {
+        # Try to find wezterm SSH agent socket
+        $weztermSocket = Join-Path $env:USERPROFILE ".local\share\wezterm\agent.*"
+        $socketFiles = Get-ChildItem -Path $weztermSocket -ErrorAction SilentlyContinue
+        if ($socketFiles) {
+            $sshSocket = $socketFiles[0].FullName
+            $env:SSH_AUTH_SOCK = $sshSocket
+            Write-Log "    Using SSH agent socket: $sshSocket"
+        }
+    }
+    
+    $pushResult = Execute-Git @("push", "--force-with-lease", "gitea", $featureBranch) "Push to gitea"
+    if ($pushResult) {
         Write-Log ">>> Pushed to gitea successfully"
     }
     else {
-        Write-Log ">>> WARNING: Push to gitea failed, continuing"
+        # Check if it's just "up-to-date" which is acceptable
+        $output = & git push --force-with-lease gitea $featureBranch 2>&1
+        if ($output -match 'up-to-date|Already up.date') {
+            Write-Log ">>> Gitea branch already up-to-date"
+        }
+        else {
+            Write-Log ">>> WARNING: Push to gitea failed, continuing"
+        }
     }
 }
 else {
