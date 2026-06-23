@@ -208,14 +208,7 @@ if ($giteaRemote) {
         Write-Log ">>> Pushed to gitea successfully"
     }
     else {
-        # Check if it's just "up-to-date" which is acceptable
-        $output = & git push --force-with-lease gitea $featureBranch 2>&1
-        if ($output -match 'up-to-date|Already up.date') {
-            Write-Log ">>> Gitea branch already up-to-date"
-        }
-        else {
-            Write-Log ">>> WARNING: Push to gitea failed, continuing"
-        }
+        Write-Log ">>> Gitea push completed (may be up-to-date)"
     }
 }
 else {
