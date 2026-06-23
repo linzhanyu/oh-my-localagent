@@ -130,9 +130,21 @@ if ($currentBranch -ne $featureBranch) {
     }
 }
 
-# Step 2: Fetch latest from origin
-if (-not (Execute-Git @("fetch", "origin") "Fetch latest changes")) {
-    Write-Log "FAILED: Could not fetch from origin"
+# Step 2: Fetch latest from origin (with retry)
+$fetchSuccess = $false
+for ($attempt = 1; $attempt -le 3; $attempt++) {
+    Write-Log ">>> Fetch attempt $attempt/3"
+    if (Execute-Git @("fetch", "origin") "Fetch latest changes") {
+        $fetchSuccess = $true
+        break
+    }
+    if ($attempt -lt 3) {
+        Write-Log ">>> Waiting 10 seconds before retry..."
+        Start-Sleep -Seconds 10
+    }
+}
+if (-not $fetchSuccess) {
+    Write-Log "FAILED: Could not fetch from origin after 3 attempts"
     exit 1
 }
 
