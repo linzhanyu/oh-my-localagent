@@ -20,10 +20,10 @@ Copy-Item -Path "packages\shared-skills\skills" -Destination "dist\skills" -Recu
 
 # Step 3: Verify
 Write-Host "`n[3/3] Verifying plugin..." -ForegroundColor Yellow
-$testResult = & bun -e "import('./dist/index.js').then(() => 'ok').catch(() => 'fail')" 2>$null
+$testResult = & bun -e "import('./dist/index.js').then(() => { process.stdout.write('ok') }).catch(() => { process.stderr.write('fail') })" 2>&1
 if ($testResult -eq "ok") {
     Write-Host "`n✅ Plugin build successful! Restart opencode to apply." -ForegroundColor Green
 } else {
-    Write-Host "`n❌ Plugin verification failed!" -ForegroundColor Red
+    Write-Host "`n❌ Plugin verification failed: $testResult" -ForegroundColor Red
     exit 1
 }

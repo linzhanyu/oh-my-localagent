@@ -40,8 +40,12 @@ function Execute-Git {
         
         $output = & git $command 2>&1
         if ($LASTEXITCODE -ne 0 -and -not $continueOnError) {
-            Write-Log "    FAILED: $output"
+            Write-Log "    FAILED (exit $LASTEXITCODE): $output"
             return $false
+        }
+        # Log output only if there's something meaningful (not just stderr noise)
+        if ($output -and $output.Trim() -ne '' -and $LASTEXITCODE -ne 0) {
+            Write-Log "    OUTPUT: $output"
         }
         Write-Log "    OK"
         return $true
@@ -104,6 +108,10 @@ Write-Log "=========================================="
 
 Set-Location $repoRoot
 
+# Step 0: Clean up any untracked files that might block rebase
+Write-Log ">>> Cleaning untracked files"
+& git clean -fd 2>&1 | Out-Null
+
 # Step 1: Ensure we're on the feature branch
 $currentBranch = & git branch --show-current 2>$null
 if ($currentBranch -ne $featureBranch) {
@@ -163,7 +171,7 @@ if (-not (Rebuild-Plugin)) {
 }
 
 # Step 6: Verify plugin loads
-$verifyResult = & bun -e "import('./dist/index.js').then(() => 'ok').catch(() => 'fail')" 2>$null
+$verifyResult = & bun -e "import('./dist/index.js').then(() => { process.stdout.write('ok') }).catch(() => { process.stderr.write('fail') })" 2>&1
 if ($verifyResult -ne "ok") {
     Write-Log "FAILED: Plugin verification failed"
     exit 1
