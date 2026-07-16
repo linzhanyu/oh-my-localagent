@@ -1,10 +1,10 @@
 # oh-my-openagent daily update script
-# Fetches latest changes, rebases feature branch, resolves conflicts, rebuilds plugin
+# Fetches latest changes, merges origin/dev into dev-local, rebuilds plugin
 # Scheduled to run daily at 19:00 (7 PM)
 
 $ErrorActionPreference = "Stop"
 $repoRoot = "D:\source\oh-my-openagent"
-$featureBranch = "fix/sisyphus-generic-model-fallback"
+$targetBranch = "dev-local"
 $logFile = Join-Path $repoRoot ".omo\daily-update.log"
 
 function Write-Log {
@@ -56,27 +56,6 @@ function Execute-Git {
     }
 }
 
-function Resolve-FactoryConflict {
-    Write-Log ">>> Resolving sisyphus-agent-factory.ts conflict"
-    
-    $factoryPath = Join-Path $repoRoot "packages\omo-opencode\src\agents\sisyphus-agent-factory.ts"
-    
-    # Check if file has conflict markers
-    $content = Get-Content $factoryPath -Raw
-    if ($content -notmatch '<<<<<<<|=======|>>>>>>>') {
-        Write-Log "    No conflict markers found, skipping"
-        return $true
-    }
-    
-    # Read the file to understand upstream structure
-    Write-Log "    Conflict detected, applying our changes to upstream structure"
-    
-    # The resolution: keep upstream switch structure, replace fallback case with our generic builder
-    # This is handled by the user manually or via the resolved template
-    Write-Log "    MANUAL RESOLUTION REQUIRED - check git status"
-    return $false
-}
-
 function Rebuild-Plugin {
     Write-Log ">>> Rebuilding plugin"
     
@@ -108,23 +87,23 @@ Write-Log "=========================================="
 
 Set-Location $repoRoot
 
-# Step 0: Stage and commit any local changes to avoid blocking rebase
+# Step 0: Stage and commit any local changes to avoid blocking merge
 $status = & git status --porcelain 2>$null
 if ($status) {
-    Write-Log ">>> Staging local changes before rebase"
+    Write-Log ">>> Staging local changes before merge"
     & git add -A 2>&1 | Out-Null
-    & git commit -m "chore(daily): auto-commit local changes before rebase" --allow-empty 2>&1 | Out-Null
+    & git commit -m "chore(daily): auto-commit local changes before merge" --allow-empty 2>&1 | Out-Null
 }
 
-# Clean up any untracked files that might block rebase
+# Clean up any untracked files that might block merge
 Write-Log ">>> Cleaning untracked files"
 & git clean -fd 2>&1 | Out-Null
 
-# Step 1: Ensure we're on the feature branch
+# Step 1: Ensure we're on the target branch
 $currentBranch = & git branch --show-current 2>$null
-if ($currentBranch -ne $featureBranch) {
-    Write-Log ">>> Switching to $featureBranch"
-    if (-not (Execute-Git @("checkout", $featureBranch) "Checkout feature branch")) {
+if ($currentBranch -ne $targetBranch) {
+    Write-Log ">>> Switching to $targetBranch"
+    if (-not (Execute-Git @("checkout", $targetBranch) "Checkout target branch")) {
         Write-Log "FAILED: Could not checkout branch"
         exit 1
     }
@@ -148,37 +127,22 @@ if (-not $fetchSuccess) {
     exit 1
 }
 
-# Step 3: Check if rebase is needed
+# Step 4: Merge origin/dev into dev-local
 $localAhead = & git rev-list --count HEAD..origin/dev 2>$null
-$localBehind = & git rev-list --count origin/dev..HEAD 2>$null
 
-Write-Log ">>> Local behind origin by $localBehind commits, ahead by $localAhead"
+Write-Log ">>> Local ahead of origin/dev by $localAhead commits"
 
-if ([int]$localBehind -eq 0) {
-    Write-Log ">>> Branch is up to date with origin/dev"
+if ([int]$localAhead -eq 0) {
+    Write-Log ">>> Branch is up to date with origin/dev, no merge needed"
 }
 else {
-    # Step 4: Rebase onto origin/dev
-    Write-Log ">>> Rebasing onto origin/dev"
-    if (-not (Execute-Git @("rebase", "origin/dev") "Rebase onto origin/dev" $true)) {
-        # Check if there are conflicts
+    Write-Log ">>> Merging origin/dev into dev-local"
+    if (-not (Execute-Git @("merge", "origin/dev", "--no-edit") "Merge origin/dev into dev-local" $true)) {
+        # Check for conflicts
         $status = & git status --porcelain 2>$null
         if ($status -match '^UU') {
-            Write-Log ">>> Merge conflicts detected"
-            
-            # Try to resolve known conflict pattern
-            $factoryPath = Join-Path $repoRoot "packages\omo-opencode\src\agents\sisyphus-agent-factory.ts"
-            if (Test-Path $factoryPath) {
-                $content = Get-Content $factoryPath -Raw
-                if ($content -match '<<<<<<<|=======|>>>>>>>') {
-                    Write-Log ">>> Conflict in sisyphus-agent-factory.ts - MANUAL RESOLUTION NEEDED"
-                    Write-Log ">>> Please resolve conflicts and run: git add <file> && git rebase --continue"
-                    exit 1
-                }
-            }
-            
-            # Other conflicts - need manual resolution
-            Write-Log ">>> Unresolved conflicts - MANUAL RESOLUTION NEEDED"
+            Write-Log ">>> Merge conflicts detected - MANUAL RESOLUTION NEEDED"
+            Write-Log ">>> Please resolve conflicts and run: git add <file> && git commit"
             exit 1
         }
     }
@@ -197,12 +161,8 @@ if ($verifyResult -ne "ok") {
     exit 1
 }
 
-# Step 7: Push to gitea remote if rebuild succeeded
-$giteaRemote = & git remote get-url gitea 2>$null
-if ($giteaRemote) {
-    Write-Log ">>> Pushing to gitea remote"
-    
-    # Ensure SSH agent is available for git push
+# Step 7: Push to remotes if rebuild succeeded
+function Ensure-SshAgent {
     $sshSocket = $env:SSH_AUTH_SOCK
     if (-not $sshSocket) {
         # Try to find wezterm SSH agent socket
@@ -214,17 +174,32 @@ if ($giteaRemote) {
             Write-Log "    Using SSH agent socket: $sshSocket"
         }
     }
-    
-    $pushResult = Execute-Git @("push", "--force-with-lease", "gitea", $featureBranch) "Push to gitea"
+}
+
+Ensure-SshAgent
+
+# Push to gitea
+$giteaRemote = & git remote get-url gitea 2>$null
+if ($giteaRemote) {
+    Write-Log ">>> Pushing to gitea remote"
+    $pushResult = Execute-Git @("push", "gitea", $targetBranch) "Push dev-local to gitea"
     if ($pushResult) {
         Write-Log ">>> Pushed to gitea successfully"
-    }
-    else {
+    } else {
         Write-Log ">>> Gitea push completed (may be up-to-date)"
     }
 }
-else {
-    Write-Log ">>> No gitea remote configured, skipping push"
+
+# Push to github
+$githubRemote = & git remote get-url github 2>$null
+if ($githubRemote) {
+    Write-Log ">>> Pushing to github remote"
+    $pushResult = Execute-Git @("push", "github", $targetBranch) "Push dev-local to github"
+    if ($pushResult) {
+        Write-Log ">>> Pushed to github successfully"
+    } else {
+        Write-Log ">>> Github push completed (may be up-to-date)"
+    }
 }
 
 Write-Log "=========================================="
