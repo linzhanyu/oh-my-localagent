@@ -127,22 +127,22 @@ if (-not $fetchSuccess) {
     exit 1
 }
 
-# Step 4: Merge origin/dev into dev-local
+# Step 4: Rebase dev-local onto origin/dev
 $localAhead = & git rev-list --count HEAD..origin/dev 2>$null
 
 Write-Log ">>> Local ahead of origin/dev by $localAhead commits"
 
 if ([int]$localAhead -eq 0) {
-    Write-Log ">>> Branch is up to date with origin/dev, no merge needed"
+    Write-Log ">>> Branch is up to date with origin/dev, no rebase needed"
 }
 else {
-    Write-Log ">>> Merging origin/dev into dev-local"
-    if (-not (Execute-Git @("merge", "origin/dev", "--no-edit") "Merge origin/dev into dev-local" $true)) {
+    Write-Log ">>> Rebasing dev-local onto origin/dev"
+    if (-not (Execute-Git @("rebase", "origin/dev") "Rebase dev-local onto origin/dev" $true)) {
         # Check for conflicts
         $status = & git status --porcelain 2>$null
         if ($status -match '^UU') {
-            Write-Log ">>> Merge conflicts detected - MANUAL RESOLUTION NEEDED"
-            Write-Log ">>> Please resolve conflicts and run: git add <file> && git commit"
+            Write-Log ">>> Rebase conflicts detected - MANUAL RESOLUTION NEEDED"
+            Write-Log ">>> Please resolve conflicts and run: git add <file> && git rebase --continue"
             exit 1
         }
     }
